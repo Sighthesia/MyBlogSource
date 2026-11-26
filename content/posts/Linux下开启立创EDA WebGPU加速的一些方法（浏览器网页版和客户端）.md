@@ -49,16 +49,52 @@ tags: ["Linux","硬件"]
 
     这样通过桌面快捷方式或启动器打开EDA客户端时，就能直接开启加速。
 
-3. 两个容易踩的启动坑：
-    - 若通过 `/usr/bin/electron`（Arch 的 electron 包装脚本）启动，`electron-flags.conf` 里注入的开关会残留在 `process.argv` 中，嘉立创的 CLI 解析器会报 `UNKNOWN_COMMAND` 直接退出。绕过办法是直调真实的 electron 二进制，或者用一个启动垫片（shim）包一层。
-    - 客户端异常退出后可能在 `/tmp` 留下一个死掉的 `JLCEDAPro*.sock`。下次启动时 CLI 会先去连这个 socket，重试 15 秒后报 `ENDPOINT_UNAVAILABLE` 并退出，窗口根本不出现。删掉残留的 socket 再启动即可，也可以在启动垫片里加一句自动清理。
+#### Wayland 下画布全空白
+- **现象**：菜单、面板、图层等 DOM 界面正常，但原理图、PCB、3D 画布只剩纯背景色（无网格），控制台无 JS 报错。浏览器网页版同机打开同一工程正常，可排除工程数据问题，属 GPU 合成问题。
+- **原因**：Chromium 的 Vulkan 路径不支持原生 Wayland 表面。Wayland 会话下默认启用 `--ozone-platform=wayland`，与 `--enable-features=Vulkan` 冲突：
+  > `'--ozone-platform=wayland' is not compatible with Vulkan. Consider switching to '--ozone-platform=x11' or disabling Vulkan`
+  关闭 Vulkan 会导致 WebGPU 拿不到硬件适配器；保留 Vulkan 则必须走 XWayland。
+- **无效做法**：
+  - 直接在命令行或 `.desktop` 加 `--ozone-platform=x11`：嘉立创 CLI 校验参数白名单，会报 `UNKNOWN_FLAG: Unknown global flag: --ozone-platform=x11`。
+  - 传入 `--ozone-platform-hint=x11` 或 `ELECTRON_OZONE_PLATFORM_HINT=x11`：Electron 44 下仍会选 Wayland。
+- **解决方法**：用启动垫片（shim）去掉 `WAYLAND_DISPLAY` 和 `XDG_SESSION_TYPE`，让 Chromium 自动落到 XWayland，同时保留 `--enable-features=Vulkan`：
+
+    ```bash
+    #!/bin/sh
+    rm -f /tmp/JLCEDAPro*.sock
+    exec env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE /usr/bin/lceda-pro "$@"
+    ```
+
+    将 `.desktop` 的 `Exec` 改为调用该垫片即可。GPU 进程命令行同时出现 `--ozone-platform=x11` 和 `--enable-features=Vulkan` 即生效。
+
+实测对照（Electron 44）：
+
+| 组合 | 画布渲染 | WebGPU `requestAdapter()` |
+|---|---|---|
+| Vulkan + Wayland | 纯背景色空白 ⚠️ | — |
+| Vulkan + 去 Wayland 环境（XWayland） | 正常 ✅ | 硬件适配器 ✅ |
+| 不加 Vulkan | 正常 ✅ | `null` ⚠️ |
+
+#### 启动器与 CLI 注意事项
+- **启动器变化**：4.1.99 起官方包依赖版本化的 `electronXY`（当前为 `electron44`），`/usr/bin/electron` 已不存在。`/usr/bin/lceda-pro` 实际执行：
+
+    ```bash
+    exec env -u ELECTRON_FORCE_IS_PACKAGED <electronXY>/electron /usr/lib/lceda-pro/resources/app/ "$@"
+    ```
+
+    启动垫片直接委托 `/usr/bin/lceda-pro` 即可；若自行直调 electron 二进制，Chromium 开关需放在 app 路径之前，`"$@"` 放在最后。
+- **CLI 参数白名单**：`UNKNOWN_FLAG` 为不认识的全局参数，`UNKNOWN_COMMAND` 为不认识的命令（旧版通过 `/usr/bin/electron` 注入 `electron-flags.conf` 会触发后者）。已确认在白名单内的参数有 `--enable-features`、`--disable-features`、`--no-sandbox`、`--gtk-version`、`--enable-logging`、`--disable-gpu`、`--user-data-dir`、`--remote-debugging-port`、`--lang`、`--force-device-scale-factor`、`--high-dpi-support`、`--proxy-server` 等；`--ozone-platform*` 不在名单内。
+- **残留 socket**：异常退出后可能在 `/tmp` 残留 `JLCEDAPro*.sock`，下次启动连接重试 15 秒后报 `ENDPOINT_UNAVAILABLE` 并退出。删掉残留 socket 即可（或写在上述垫片中自动清理）。
+- **与加速/空白无关的日志噪音**：
+  - `SQLITE_READONLY`：每次启动都会出现，固有报错（手动 `sqlite3` 写库正常），与画布空白无关。
+  - `ws://127.0.0.1:4962x/eda`（`ERR_CONNECTION_REFUSED`）、`updateLayerMgrIcon ... null (classList)`、`POST /datacollect/dataAccess/logs`（405）、`wss://pro.lceda.cn/api/ws/notify`（`ERR_CONNECTION_CLOSED`）、`ENDPOINT_UNAVAILABLE`（残留 socket 所致）。
 
 ### 浏览器网页版
 
 - 如果客户端能加速还是优先使用客户端的，经过测试客户端性能更好一些。
 
 ### EDA PCB渲染引擎设置
-嘉立创EDA的`PCB/封装`中有的`显示`里有渲染引擎的选项，需要改为**WebGPU**，不然可能仍无法加速。
+嘉立创EDA的`PCB/封装`中有的`显示`里有渲染引擎的选项，需要改为**WebGPU**，不然可能仍无法加速。改完需要重启 PCB；若仍空白可临时切回 **Canvas2D**。
 ![EDA设置](/attachments/Screenshot_2026-09-23-12-48-12.png)
 
 #### Chromium系浏览器（Chrome、Edge）
