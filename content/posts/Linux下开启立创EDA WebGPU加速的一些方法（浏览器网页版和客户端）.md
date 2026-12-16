@@ -116,3 +116,47 @@ Firefox 不需要任何命令行参数——`--enable-features=Vulkan` 是 Chrom
 这篇写到最后貌似像是开启WebGPU的教程了。这个问题从我用Arch Linux到现在困扰我一年了，立创EDA确实是我较高强度使用的软件，画板的时候卡真的很影响效率。
 
 排查下来最反直觉的一点：网上流传的 `--enable-unsafe-webgpu` 方案在旧版本 Chromium 上确实有用，但在新版本上它只会给你一个软件适配器，而真正决定"能不能用上 GPU"的是 `--enable-features=Vulkan`。
+
+---
+
+## 更新（2026-12-16）：客户端 4.1.128 捆绑 Electron 36 时 WebGPU 全面失效，解法是换系统 Electron 运行
+
+### 症状
+
+升级到客户端 4.1.128 后，PCB 渲染引擎设为 WebGPU 时一直卡在加载界面、画布纯黑（DOM 界面正常）；Canvas 2D 模式则非常卡。本文上面几节的方法（`--enable-features=Vulkan`、走 XWayland 等）全部无效。
+
+### 定位
+
+用 CDP 直连编辑器页面（`--remote-debugging-port` 在客户端 CLI 白名单内）执行 `navigator.gpu.requestAdapter()`，返回 `null`，控制台报 `Failed to create WebGPU Context Provider`。也就是说不是画布呈现问题，而是**客户端捆绑的 Electron 36.3.1（Chromium 136）在 Linux 上根本枚举不到 Dawn 适配器**。已实测无效的组合：只加 `Vulkan`、`Vulkan,WebGPU`、`WebGPUDeveloperFeatures`、`AllowSwiftShaderFallback`、配置 `unsafeWebgpu`、软件渲染的 SwiftShader Vulkan、原生 Wayland、`MESA_VK_WSI_PRESENT_MODE=immediate/mailbox`——adapter 始终为 null。
+
+与之对照，同一台机器（AMD 680M）上系统 Electron 44、43 用相同参数都正常返回硬件适配器（`vendor: amd`）。4.1.99 前官方包曾委托系统 electronXY 运行时，4.1.128 改为捆绑 Electron 二进制后引入了这个问题。
+
+### 解法：用系统较新 Electron 跑官方 app 目录
+
+客户端的 app 本体是标准 Electron 应用结构（`/opt/lceda-pro/resources/app`，`package.json` 的 `main` 为 `app.js`），可以直接用系统 Electron 43+ 的二进制运行，不需要魔改 app 本身。启动垫片示例（Arch Linux）：
+
+```bash
+#!/bin/sh
+# 不走 Arch 的 electronXX wrapper：~/.config/electron-flags.conf 注入的
+# --enable-wayland-ime 会被 app.js 的 CLI 解析器以 Unknown command 拒绝并退出。
+# 直调二进制，并去掉 Wayland 环境变量走 XWayland（见上文）。
+ELECTRON_BIN=""
+for b in $(printf '%s\n' /usr/lib/electron*/electron | sort -V); do
+    [ -x "$b" ] && ELECTRON_BIN=$b
+done
+exec env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u ELECTRON_OZONE_PLATFORM_HINT \
+    "$ELECTRON_BIN" /opt/lceda-pro/resources/app \
+    --no-sandbox --gtk-version=3 --enable-features=Vulkan,WebGPU \
+    --force-device-scale-factor=1.75 "$@"
+```
+
+注意：
+
+- 新版 Chromium 下只给 `--enable-features=Vulkan` 时 `requestAdapter()` 仍为 null，须 `Vulkan,WebGPU` 一起给（`--enable-features` 后者覆盖前者，桌面文件和垫片不要各传一份互相覆盖）。
+- `--enable-unsafe-webgpu` 不要手动写到命令行/`.desktop`：它不在客户端 CLI 白名单内，会报 `UNKNOWN_FLAG` 直接退出。需要时用客户端自己的配置项 `~/LCEDA-Pro/config.json` 里的 `unsafeWebgpu: true`（应用启动时自行追加该开关）。
+- 非 Arch 发行版同理：核心是换一个较新的 Electron 二进制直跑 `resources/app`，wrapper 注入问题为 Arch 特有。
+- 系统没有可用 Electron 时回退官方启动器，WebGL/Canvas 渲染不受影响。
+
+### 验证
+
+修复后 PCB 文档秒级打开（此前 `openDocument` 永不返回）、画布完整渲染且交互正常。排查时还确认：客户端 CLI 的完整参数白名单可在 `app.js` 中搜 `--force-device-scale-factor` 附近的数组找到，`--remote-debugging-port`、`--enable-logging`、`--use-gl` 等都在内，可用于后续排障。
