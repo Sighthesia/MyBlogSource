@@ -1,0 +1,16 @@
+{{ define "main" }}
+  {{ $css := "" }}
+  {{ $js := "" }}
+  {{ range readDir "static/moepcb/assets" }}
+    {{ if hasPrefix .Name "index-" }}
+      {{ if hasSuffix .Name ".css" }}{{ $css = .Name }}{{ end }}
+      {{ if hasSuffix .Name ".js" }}{{ $js = .Name }}{{ end }}
+    {{ end }}
+  {{ end }}
+  {{ if not (and $css $js) }}{{ errorf "Missing MoePCB assets; run scripts/sync-moepcb.sh" }}{{ end }}
+  <h1 class="text-4xl font-extrabold">{{ .Title }}</h1>
+  <div id="root" data-blog-css="./assets/{{ $css }}">
+    <noscript>请启用 JavaScript 使用设备配置器。</noscript>
+  </div>
+  <script type="module" src="./assets/{{ $js }}"></script>
+{{ end }}

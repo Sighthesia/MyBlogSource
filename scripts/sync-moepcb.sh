@@ -13,5 +13,5 @@ if find "$src" -type l -o -type f ! -regex '.*\.\(js\|html\|wasm\|webmanifest\|s
     echo 'Unexpected build asset' >&2
     exit 1
 fi
-rsync -rt --delete "$src/" static/moepcb/
-diff -qr "$src" static/moepcb
+rsync -rt --delete-excluded --exclude=/index.html "$src/" static/moepcb/
+diff -qr -x index.html "$src" static/moepcb
