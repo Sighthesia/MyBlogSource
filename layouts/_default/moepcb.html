@@ -8,7 +8,13 @@
     {{ end }}
   {{ end }}
   {{ if not (and $css $js) }}{{ errorf "Missing MoePCB assets; run scripts/sync-moepcb.sh" }}{{ end }}
-  <h1 class="text-4xl font-extrabold">{{ .Title }}</h1>
+  <style>
+    /* Only the configurator owns the viewport below Blowfish's fixed menu. */
+    body {height:100dvh; overflow:clip}
+    #main-content {position:fixed; inset:64px 12px 4px; max-width:1160px; margin-inline:auto}
+    #site-footer, #scroll-to-top {display:none}
+  </style>
+  <h1 class="sr-only">{{ .Title }}</h1>
   <div id="root" data-blog-css="./assets/{{ $css }}">
     <noscript>请启用 JavaScript 使用设备配置器。</noscript>
   </div>
