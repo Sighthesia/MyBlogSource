@@ -1,6 +1,6 @@
 
-const prefix='moepcb:'+registration.scope+':', version=prefix+'31b0ef2e3470e54ceb4025a7a233357801286f680f476b94db1cfd738d38fc66'
-const files=["Cirno.glb","Cirno.webp","Reimu.glb","Reimu.webp","app.webmanifest","assets/index-BS3VbATK.js","assets/index-C1HQQA47.css","assets/model-Cy_ULnyw.js","ice-192.png","ice-512.png","ice.svg","index.html","slots/effects.wasm","slots/reimu.wasm"]
+const prefix='moepcb:'+registration.scope+':', version=prefix+'bcfb4f19ee832b630065972109a15bc333e716b0e91065ec41a09bb6b35d34c6'
+const files=["Cirno.glb","Cirno.webp","Reimu.glb","Reimu.webp","app.webmanifest","assets/index-Da3VgAVi.js","assets/index-DsmOXdIa.css","assets/model-Cy_ULnyw.js","ice-192.png","ice-512.png","ice.svg","index.html","slots/effects.wasm","slots/reimu.wasm"]
 self.oninstall=e=>e.waitUntil(caches.open(version).then(c=>c.addAll(files)))
 self.onactivate=e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(prefix)&&k!==version).map(k=>caches.delete(k)))).then(()=>clients.claim()))
 // The host theme is built independently of the app bundle.
